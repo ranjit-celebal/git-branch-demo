@@ -1,0 +1,77 @@
+name: AKS-ACR-CICR/AKS-ACR-CICR
+on:
+  push:
+    branches:
+    - none
+env:
+  acrLoginServer: pythondemoacr123.azurecr.io
+  acrName: pythondemoacr123
+  aksClusterName: python-demo-aks
+  imageName: python-demo
+  resourceGroup: rg-ranjit
+  tag: "${{ github.run_id }}"
+jobs:
+  Build-BuildAndPush:
+    env:
+      ACR_CONN_DOCKER_REGISTRY: https://pythondemoacr123.azurecr.io
+      ACR_CONN_DOCKER_USERNAME: pythondemoacr123
+    name: Build Docker Image and Push to ACR
+    runs-on: ubuntu-latest
+    steps:
+    - name: checkout
+      uses: actions/checkout@v4.1.0
+    - name: Login to ACR
+      uses: docker/login-action@v3.0.0
+      with:
+        registry: "${{ env.ACR_CONN_DOCKER_REGISTRY }}"
+        username: "${{ env.ACR_CONN_DOCKER_USERNAME }}"
+        password: "${{ secrets.ACR_CONN_DOCKER_PASSWORD }}"
+    - name: Build Docker Image
+      run: docker build ${{ github.workspace }} --file "${{ github.workspace }}/Dockerfile" -t ${{ env.ACR_CONN_DOCKER_REGISTRY }}/${{ env.imageName }}:${{ env.tag }} -t ${{ env.ACR_CONN_DOCKER_REGISTRY }}/${{ env.imageName }}:latest
+    - name: Push Image to ACR
+      run: docker push ${{ env.ACR_CONN_DOCKER_REGISTRY }}/${{ env.imageName }}:${{ env.tag }}
+    - name: Publish K8s Manifests
+      uses: actions/upload-artifact@v4.1.0
+      with:
+        name: k8s-manifests
+        path: "${{ github.workspace }}/k8s"
+  Deploy-DeployToAKS:
+    name: Deploy to AKS Cluster
+    needs:
+    - Build-BuildAndPush
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    if: success() && github.RUN_NUMBER == 1
+    steps:
+    - name: checkout
+      uses: actions/checkout@v4.1.0
+    - name: download artifact
+      uses: actions/download-artifact@v4.1.0
+#     # This action relies on the workflow '.yml' being present in this repository (change the repository parameter if the workflow is in a different repository).
+#     # Ensure the workflow exists and uploads an artifact for this to use.
+#     - name: Download K8s Manifests
+#       uses: dawidd6/action-download-artifact@v3.0.0
+#       with:
+#         name: k8s-manifests
+#         github_token: "${{ secrets.GITHUB_TOKEN }}"
+#         path: "${{ runner.workspace }}/k8s"
+#         repo: "${{ github.repository }}"
+    - name: Replace Image Placeholders
+      run: |-
+        sed -i 's|__ACR_NAME__|${{ env.acrName }}|g' ${{ runner.workspace }}/k8s/deployment.yaml
+        sed -i 's|__BUILD_ID__|${{ env.tag }}|g' ${{ runner.workspace }}/k8s/deployment.yaml
+        echo "Updated deployment.yaml:"
+        cat ${{ runner.workspace }}/k8s/deployment.yaml
+      shell: bash
+#     # This item has no matching transformer
+#     - task: KubernetesManifest@1
+#       displayName: Deploy Manifests to AKS
+#       inputs:
+#         action: deploy
+#         connectionType: kubernetesServiceConnection
+#         kubernetesServiceConnection: aks-connection
+#         namespace: default
+#         manifests: |-
+#           ${{ runner.workspace }}/k8s/deployment.yaml
+#           ${{ runner.workspace }}/k8s/service.yaml
